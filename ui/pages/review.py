@@ -117,7 +117,7 @@ def detail(doc_id: int) -> None:
     with src:
         st.markdown("**Source document**")
         body = highlight_document(d["raw_text"], inj, original.bank_account if "fraud" in flags and original else None)
-        st.html(f'<div class="kf-doc"><span class="meta">From: {esc(d["sender"])}<br>Subject: {esc(d["subject"])}'
+        st.html(f'<div class="kf-doc" style="max-height:{"none" if inj else "520px"}"><span class="meta">From: {esc(d["sender"])}<br>Subject: {esc(d["subject"])}'
                 f'<br>Received: {esc(d["received_at"])}</span>{body}</div>')
     with fields:
         st.markdown("**Extracted fields** <span class='kf-muted'>· edit anything the AI got wrong</span>",
@@ -167,14 +167,11 @@ def field_editor(doc_id: int, ext: InvoiceExtraction | None, is_credit: bool):
     inv_date = c1.date_input("Invoice date", value=e.invoice_date if e else None, key=k + "date", format="DD/MM/YYYY")
     due = c2.date_input("Due date", value=e.due_date if e else None, key=k + "due", format="DD/MM/YYYY")
     c1, c2, c3 = st.columns(3)
-    sub = c1.number_input("Subtotal", value=float(e.subtotal) if e else 0.0, step=0.01, format="%.2f", key=k + "sub",
-                          help="Excluding GST")
+    sub = c1.number_input("Subtotal (ex GST)", value=float(e.subtotal) if e else 0.0, step=0.01, format="%.2f", key=k + "sub")
     gst = c2.number_input("GST", value=float(e.gst_amount) if e else 0.0, step=0.01, format="%.2f", key=k + "gst")
-    tot = c3.number_input("Total", value=float(e.total) if e else 0.0, step=0.01, format="%.2f", key=k + "tot",
-                          help="Including GST")
+    tot = c3.number_input("Total (inc GST)", value=float(e.total) if e else 0.0, step=0.01, format="%.2f", key=k + "tot")
     c1, c2 = st.columns(2)
-    bank = c1.text_input("Bank account on document", value=(e.bank_account or "") if e else "", key=k + "bank",
-                         help="Shown for comparison only - payments always go to the master record.")
+    bank = c1.text_input("Bank account on invoice", value=(e.bank_account or "") if e else "", key=k + "bank")
     gstno = c2.text_input("Supplier GST no.", value=(e.supplier_gst_number or "") if e else "", key=k + "gstno")
     lines = pd.DataFrame([li.model_dump() for li in e.line_items] if e else [],
                          columns=["description", "quantity", "unit_price", "line_total"]).astype(
@@ -187,6 +184,7 @@ def field_editor(doc_id: int, ext: InvoiceExtraction | None, is_credit: bool):
                                    "unit_price": st.column_config.NumberColumn("Unit", format="$%.2f"),
                                    "line_total": st.column_config.NumberColumn("Amount", format="$%.2f"),
                                })
+    st.caption("The bank account is shown for comparison only: payments always go to the verified account on file.")
     if e:
         st.caption(f"AI confidence {e.confidence:.0%} · model output validated against the InvoiceExtraction schema")
     try:
@@ -235,7 +233,7 @@ def decision_panel(doc_id, d, ext, checks, changes, supplier, reviewer, role, ed
         st.markdown(f"<span class='kf-muted'>🔒 {b}</span>", unsafe_allow_html=True)
 
     can_approve = not blockers and (not escalated or verified) and (not failing or note.strip())
-    c1, c2, c3, _ = st.columns([1.25, 1, 1, 1.4])
+    c1, c2, c3, _ = st.columns([1.3, 1.15, 1, 1])
     label = "Approve credit" if d["doc_type"] == "credit_note" else "Approve & post"
     if c1.button(label, type="primary", icon=":material/check:", disabled=not can_approve,
                  use_container_width=True, key=f"approve{doc_id}"):
@@ -247,7 +245,7 @@ def decision_panel(doc_id, d, ext, checks, changes, supplier, reviewer, role, ed
         else:
             st.toast(f"Posted to the ledger by {reviewer}. Payment scheduled for release.", icon="✅")
             st.rerun()
-    with c2.popover("Request info", icon=":material/mail:", use_container_width=True):
+    with c2.popover("Ask supplier", icon=":material/mail:", use_container_width=True):
         msg = st.text_area("Message to the supplier", key=f"ask{doc_id}",
                            value=_suggest_question(d, checks), height=110)
         if st.button("Send request", key=f"asksend{doc_id}", type="primary"):

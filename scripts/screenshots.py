@@ -84,7 +84,7 @@ def main() -> None:
         gst = page.get_by_label("GST", exact=True)
         gst.fill("74.25")
         gst.press("Tab")
-        tot = page.get_by_label("Total", exact=True)
+        tot = page.get_by_label("Total (inc GST)", exact=True)
         tot.fill("569.25")
         tot.press("Tab")
         settle(page)

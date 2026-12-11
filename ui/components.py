@@ -63,7 +63,7 @@ h1, h2, h3 {letter-spacing: -0.01em;}
 .kf-banner {border-radius:12px; padding:.85rem 1rem; margin:.2rem 0 1rem; display:flex; gap:.75rem;
             align-items:flex-start; border:1px solid;}
 .kf-banner .ic {font-size:1.25rem; line-height:1.2;}
-.kf-banner b {display:block; margin-bottom:.15rem;}
+.kf-banner b.t {display:block; margin-bottom:.15rem;}
 .kf-banner span {font-size:.9rem;}
 .kf-checks {display:grid; grid-template-columns: 1fr 1fr; gap:.45rem .9rem;}
 .kf-check {display:flex; gap:.6rem; align-items:flex-start; padding:.5rem .6rem; border-radius:10px;
@@ -113,6 +113,14 @@ mark.kf-bank {background:#FEF3C7; color:#92400E; padding:0 .15rem; border-radius
 .st-key-queue [data-testid="stRadioOption"] p {font-size:.88rem; line-height:1.35;}
 .st-key-queue [data-testid="stRadioCaption"] {padding-left:0; margin-left:0; margin-top:.1rem;}
 .st-key-queue [data-testid="stRadioCaption"] p {font-size:.76rem; color:#64748B;}
+@media (max-width: 900px) {
+  .kf-kpis {grid-template-columns: repeat(2, minmax(0,1fr)) !important;}
+  .kf-flow {flex-direction:column;}
+  .kf-arrow {display:none;}
+  .kf-checks {grid-template-columns: 1fr;}
+  .kf-head h1 {font-size:1.4rem;}
+  .block-container {padding-top: 4rem;}
+}
 </style>
 """
 
@@ -177,7 +185,7 @@ def banner(kind: str, title: str, body: str) -> None:
     fg, bg = TONES[{"fraud": "red", "injection": "red", "warn": "amber", "ok": "green", "info": "teal"}[kind]]
     icon = {"fraud": "⚠", "injection": "🛡", "warn": "!", "ok": "✓", "info": "ℹ"}[kind]
     st.html(f'<div class="kf-banner" style="background:{bg};border-color:{fg}33;color:{fg}">'
-            f'<div class="ic">{icon}</div><div><b>{esc(title)}</b><span style="color:#374151">{body}</span></div></div>')
+            f'<div class="ic">{icon}</div><div><b class="t">{esc(title)}</b><span style="color:#374151">{body}</span></div></div>')
 
 
 def checks_grid(checks) -> None:

@@ -117,13 +117,13 @@ def po_chart() -> None:
     po["Pct"] = po["Used"] / (po["total_cents"] / 100)
     long = po.melt(id_vars=["Label", "Pct", "po_number"], value_vars=["Used", "Remaining"], var_name="Part",
                    value_name="NZD")
-    chart = alt.Chart(long).mark_bar(height=16).encode(
-        y=alt.Y("Label:N", sort=alt.SortField("po_number"), title=None, axis=alt.Axis(labelLimit=320)),
+    chart = alt.Chart(long).mark_bar(height=14).encode(
+        y=alt.Y("Label:N", sort=alt.SortField("po_number"), title=None, axis=alt.Axis(labelLimit=320, labelOverlap=False, labelFontSize=11)),
         x=alt.X("sum(NZD):Q", stack="zero", title="NZD excl. GST", axis=alt.Axis(format="$,.0f", gridColor="#EEF1F4")),
         color=alt.Color("Part:N", scale=alt.Scale(domain=["Used", "Remaining"], range=[TEAL, "#D5E3E1"]),
                         legend=alt.Legend(orient="top", title=None)),
         order=alt.Order("Part:N", sort="descending"),
         tooltip=["Label", "Part", alt.Tooltip("NZD:Q", format="$,.2f"), alt.Tooltip("Pct:Q", format=".0%", title="Used")],
     )
-    st.altair_chart(chart.properties(height=max(200, 24 * len(po))).configure_view(strokeWidth=0),
+    st.altair_chart(chart.properties(height=max(200, 28 * len(po))).configure_view(strokeWidth=0),
                     use_container_width=True)

@@ -6,7 +6,7 @@ from pathlib import Path
 import streamlit as st
 
 st.set_page_config(page_title="Kōwhai Invoice Flow", page_icon="assets/icon.svg", layout="wide",
-                   initial_sidebar_state="expanded")
+                   initial_sidebar_state="auto")
 
 from invoiceflow.llm import describe_mode  # noqa: E402
 from invoiceflow.seed import seed  # noqa: E402

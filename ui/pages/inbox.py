@@ -36,7 +36,7 @@ def render() -> None:
         Received=view["received_at"].str.slice(5, 16).str.replace("-", "/", n=1),
         From=view["who"].str.replace(r"\s*<.*>", "", regex=True).str.strip('"'),
         Type=view["doc_type"].map({"invoice": "Invoice", "credit_note": "Credit note", "not_invoice": "Other"}),
-        Total=view["total_cents"] / 100,
+        Total=view["total_cents"].map(lambda c: "—" if pd.isna(c) else f"${c / 100:,.2f}"),
         Decision=view["decided_by"].map(lambda v: {"policy": "Auto policy"}.get(v, v) if pd.notna(v) else "—"),
     )[["Status", "Received", "From", "subject", "Type", "Total", "Decision", "route_reason"]]
     event = st.dataframe(
@@ -48,7 +48,7 @@ def render() -> None:
             "From": st.column_config.TextColumn(width="medium"),
             "subject": st.column_config.TextColumn("Subject", width="medium"),
             "Type": st.column_config.TextColumn(width="small"),
-            "Total": st.column_config.NumberColumn(format="dollar", width="small"),
+            "Total": st.column_config.TextColumn(width="small"),
             "Decision": st.column_config.TextColumn("Decided by", width="small"),
             "route_reason": st.column_config.TextColumn("Why", width="large"),
         },
