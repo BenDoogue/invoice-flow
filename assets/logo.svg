@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="260" height="48" viewBox="0 0 260 48">
+  <rect x="2" y="4" width="40" height="40" rx="11" fill="#0F766E"/>
+  <g fill="#F2B705">
+    <path d="M22 13c3 4 3 9 0 13c-3-4-3-9 0-13z"/>
+    <path d="M14 18c4.5 1 7 4.5 7.5 9c-4.5-1-7-4.5-7.5-9z"/>
+    <path d="M30 18c-4.5 1-7 4.5-7.5 9c4.5-1 7-4.5 7.5-9z"/>
+  </g>
+  <path d="M22 27v9" stroke="#CCFBF1" stroke-width="2.2" stroke-linecap="round"/>
+  <text x="52" y="22" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#FFFFFF">Kōwhai</text>
+  <text x="52" y="39" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#99F6E4">Invoice Flow</text>
+</svg>

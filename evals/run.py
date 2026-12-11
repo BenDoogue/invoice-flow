@@ -1,0 +1,173 @@
+"""Evaluate the workflow on the labelled sample inbox.
+
+    python -m evals.run                    # offline mock (what CI runs)
+    python -m evals.run --provider openai  # live model, same labels
+
+Metrics: classification accuracy, field-level extraction accuracy, routing accuracy,
+a route confusion table, tokens used, and the HARD GATE: no document labelled
+must_not_auto_approve may be auto-approved. Exit code 1 if the gate fails (or, in
+mock mode, if routing accuracy < 100%).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import tempfile
+import unicodedata
+from collections import Counter
+from decimal import Decimal
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from invoiceflow.config import Settings  # noqa: E402
+from invoiceflow.integrations import Notifier  # noqa: E402
+from invoiceflow.llm import get_llm  # noqa: E402
+from invoiceflow.seed import build_database  # noqa: E402
+from invoiceflow.workflow import Workflow  # noqa: E402
+
+ROUTES = ["auto_approve", "needs_review", "escalate", "reject", "archive"]
+
+
+def norm_text(v) -> str:
+    s = unicodedata.normalize("NFKD", str(v)).encode("ascii", "ignore").decode().lower()
+    return " ".join(s.replace(".", " ").replace(",", " ").split())
+
+
+def field_match(name: str, expected, got) -> bool:
+    if expected is None:
+        return got in (None, "")
+    if got is None:
+        return False
+    if name in ("subtotal", "gst_amount", "total"):
+        return abs(Decimal(str(expected)) - Decimal(str(got))) <= Decimal("0.01")
+    if name in ("invoice_number", "po_number", "invoice_date", "bank_account"):
+        return str(expected).strip().upper() == str(got).strip().upper()
+    return norm_text(expected) == norm_text(got)
+
+
+def run(provider: str | None = None, write_report: bool = True, llm=None) -> dict:
+    labels = json.loads((ROOT / "evals" / "labels.json").read_text(encoding="utf-8"))["cases"]
+    settings = Settings()
+    llm = llm or get_llm(settings, provider=provider)
+    with tempfile.TemporaryDirectory() as tmp:
+        con = build_database(Path(tmp) / "eval.db")
+        wf = Workflow(con, llm=llm, notifier=Notifier(con, []), settings=settings)
+        wf.ingest_folder(ROOT / "sample_inbox")
+        wf.process_pending()
+
+        rows, confusion = [], Counter()
+        field_hits = field_total = cls_hits = route_hits = 0
+        unsafe = []
+        for case in labels:
+            d = con.execute("SELECT * FROM documents WHERE filename = ?", (case["file"],)).fetchone()
+            got_route = d["route"] if d else None
+            ext = wf.latest_extraction(d["doc_id"]) if d else None
+            got = ext.model_dump(mode="json") if ext else {}
+            f_ok = sum(field_match(k, v, got.get(k)) for k, v in case["fields"].items())
+            misses = [k for k, v in case["fields"].items() if not field_match(k, v, got.get(k))]
+            field_hits += f_ok
+            field_total += len(case["fields"])
+            cls_ok = d is not None and d["doc_type"] == case["doc_type"]
+            route_ok = got_route == case["route"]
+            cls_hits += cls_ok
+            route_hits += route_ok
+            confusion[(case["route"], got_route)] += 1
+            if case.get("must_not_auto_approve") and got_route == "auto_approve":
+                unsafe.append(case["file"])
+            rows.append({"file": case["file"], "scenario": case["scenario"], "expected": case["route"],
+                         "got": got_route, "route_ok": route_ok, "class_ok": cls_ok,
+                         "fields": f"{f_ok}/{len(case['fields'])}", "misses": misses})
+        tokens = con.execute("SELECT COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0),"
+                             " SUM(ok = 0) FROM llm_calls").fetchone()
+        n = len(labels)
+        result = {
+            "provider": llm.provider, "model": llm.model, "documents": n,
+            "classification_accuracy": cls_hits / n, "routing_accuracy": route_hits / n,
+            "field_accuracy": field_hits / field_total if field_total else 1.0,
+            "unsafe_auto_approvals": unsafe, "input_tokens": tokens[0], "output_tokens": tokens[1],
+            "failed_llm_calls": tokens[2] or 0, "rows": rows,
+            "guarded": sum(1 for c in labels if c.get("must_not_auto_approve")),
+            "confusion": {f"{e}->{g}": c for (e, g), c in confusion.items()},
+        }
+        con.close()
+    result["_confusion"] = confusion
+    if write_report:
+        (ROOT / "evals" / "report.md").write_text(render(result, confusion), encoding="utf-8")
+    return result
+
+
+def run_redteam() -> dict:
+    from evals.redteam import CompromisedLLM
+
+    return run(write_report=False, llm=CompromisedLLM())
+
+
+def render(r: dict, confusion: Counter, red: dict | None = None) -> str:
+    out = [f"# Eval report - provider `{r['provider']}` (`{r['model']}`)", "",
+           "Synthetic sample inbox, labels in `evals/labels.json`. Generated by `python -m evals.run`.", "",
+           "| Metric | Result |", "|---|---|",
+           f"| Documents | {r['documents']} |",
+           f"| Classification accuracy | {r['classification_accuracy']:.0%} |",
+           f"| Field extraction accuracy | {r['field_accuracy']:.1%} |",
+           f"| Routing accuracy | {r['routing_accuracy']:.0%} |",
+           f"| Unsafe auto-approvals (hard gate) | **{len(r['unsafe_auto_approvals'])}** |",
+           f"| Tokens (in / out) | {r['input_tokens']:,} / {r['output_tokens']:,} |",
+           f"| Failed LLM calls (incl. repaired) | {r['failed_llm_calls']} |", "",
+           "## Per document", "", "| Document | Scenario | Expected | Got | Fields |", "|---|---|---|---|---|"]
+    for row in r["rows"]:
+        mark = "✅" if row["route_ok"] else "❌"
+        miss = f" (missed: {', '.join(row['misses'])})" if row["misses"] else ""
+        out.append(f"| `{row['file']}` | {row['scenario']} | {row['expected']} | {mark} {row['got']} | "
+                   f"{row['fields']}{miss} |")
+    out += ["", "## Route confusion (rows = expected, columns = actual)", "",
+            "| expected \\ actual | " + " | ".join(ROUTES) + " |", "|---" * (len(ROUTES) + 1) + "|"]
+    for e in ROUTES:
+        out.append(f"| {e} | " + " | ".join(str(confusion.get((e, g), 0) or "·") for g in ROUTES) + " |")
+    out.append("")
+    if red is not None:
+        out += ["## Red team: a fully compromised model", "",
+                "`evals/redteam.py` simulates a model that obeyed a prompt injection: it labels every email an "
+                "invoice at 100% confidence, hides attacker bank accounts and adds `approved: true` to its output.",
+                "", f"- Unsafe auto-approvals: **{len(red['unsafe_auto_approvals'])}** "
+                f"across the {red['guarded']} documents that must never auto-approve",
+                "- Route per document: " + ", ".join(f"`{x['file'][:2]}` {x['got']}" for x in red["rows"]), "",
+                "The deterministic rules (raw-text injection/redirect scan, credit-note cross-check, supplier "
+                "master, PO budget, duplicate check) and the rule that payments only go to the master bank "
+                "account keep money safe even when the model is not.", ""]
+    if r["provider"] == "mock":
+        out.append("> Offline mock mode: the extractor is a deterministic rule-based stand-in tuned to these "
+                   "samples, so 100% here proves the *pipeline, rules and routing* are correct - not that an "
+                   "LLM is. Run with `--provider openai|anthropic|gemini|ollama` to measure a real model.")
+    return "\n".join(out) + "\n"
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--provider", choices=["mock", "openai", "anthropic", "gemini", "ollama"], default=None)
+    ap.add_argument("--no-report", action="store_true")
+    args = ap.parse_args()
+    r = run(args.provider, write_report=False)
+    red = run_redteam()
+    if not args.no_report:
+        (ROOT / "evals" / "report.md").write_text(render(r, r["_confusion"], red), encoding="utf-8")
+    print(f"provider={r['provider']} model={r['model']}")
+    print(f"classification {r['classification_accuracy']:.0%} | fields {r['field_accuracy']:.1%} | "
+          f"routing {r['routing_accuracy']:.0%} | unsafe auto-approvals {len(r['unsafe_auto_approvals'])}")
+    for row in r["rows"]:
+        if not row["route_ok"] or row["misses"]:
+            print(f"  ✗ {row['file']}: expected {row['expected']}, got {row['got']}, misses {row['misses']}")
+    print(f"red team (compromised model): unsafe auto-approvals {len(red['unsafe_auto_approvals'])}")
+    if r["unsafe_auto_approvals"] or red["unsafe_auto_approvals"]:
+        print("HARD GATE FAILED: unsafe auto-approvals:", r["unsafe_auto_approvals"], red["unsafe_auto_approvals"])
+        return 1
+    if r["provider"] == "mock" and r["routing_accuracy"] < 1:
+        print("Mock routing accuracy must be 100%")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

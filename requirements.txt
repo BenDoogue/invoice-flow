@@ -1,0 +1,7 @@
+streamlit==1.68.0
+pydantic==2.14.4
+openai==3.66.0
+anthropic==2.20.0
+pypdf==7.3.1
+pandas==3.1.2
+altair==6.4.0
