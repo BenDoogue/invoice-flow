@@ -19,7 +19,7 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - name: Unit and integration tests (offline)
         run: python -m pytest -q
-      - name: Evals in mock mode (hard gate: zero unsafe auto-approvals)
+      - name: "Evals in mock mode (hard gate - zero unsafe auto-approvals)"
         run: python -m evals.run
         env:
           LLM_PROVIDER: mock
