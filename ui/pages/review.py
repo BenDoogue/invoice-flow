@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 from decimal import Decimal
 
 import pandas as pd
@@ -8,7 +10,8 @@ from pydantic import ValidationError
 
 from invoiceflow.models import InvoiceExtraction, LineItem
 from invoiceflow.pipeline.post import PostingError
-from invoiceflow.pipeline.validate import match_supplier, suspicious_phrases
+from invoiceflow.pipeline.validate import (INJECTION_LABEL, injection_alert, injection_intents, match_supplier,
+                                           suspicious_phrases)
 from invoiceflow.workflow import diff_fields
 from ui import nav, state
 from ui.components import (banner, check_counts, checks_grid, esc, header, highlight_document, money, status_pill)
@@ -68,6 +71,21 @@ def detail(doc_id: int) -> None:
     reviewer, role = state.reviewer()
     is_credit = d["doc_type"] == "credit_note"
 
+    # -- prompt-injection flag: first thing on the page, above every control --------------
+    stored_checks = state.rows("SELECT * FROM checks WHERE doc_id = ?", (doc_id,))
+    flags = {c["flag"] for c in stored_checks if c["flag"] and c["outcome"] == "fail"}
+    inj, _ = suspicious_phrases(d["raw_text"])
+    if "injection" in flags:
+        row = next(c for c in stored_checks if c["flag"] == "injection" and c["outcome"] == "fail")
+        # rows checked before this column existed fall back to the same classifier on the raw text
+        intents = json.loads(row["injection_intents"]) if row["injection_intents"] else injection_intents(d["raw_text"])
+        alert = injection_alert(intents)  # same text as the escalation reason and notifications
+        banner("injection", INJECTION_LABEL,
+               f"<b>{esc(alert[len(INJECTION_LABEL) + 3:])}</b> This email contains instructions aimed at an AI "
+               "(highlighted in red below). The model only extracts data and has no power to approve or pay - and "
+               "the rules flagged the text - so nothing happened. Confirm with the supplier that the invoice "
+               "itself is genuine.")
+
     # -- header -----------------------------------------------------------------------
     total_now = original.total if original else None
     meta = []
@@ -85,20 +103,12 @@ def detail(doc_id: int) -> None:
         f'<div style="margin-top:.35rem">{status_pill(d["status"])}</div></div></div>')
 
     # -- banners ----------------------------------------------------------------------
-    stored_checks = state.rows("SELECT * FROM checks WHERE doc_id = ?", (doc_id,))
-    flags = {c["flag"] for c in stored_checks if c["flag"] and c["outcome"] == "fail"}
     supplier, _ = match_supplier(con, original) if original else (None, "none")
-    inj, _ = suspicious_phrases(d["raw_text"])
     if "fraud" in flags:
         msg = next(c["message"] for c in stored_checks if c["flag"] == "fraud")
         phone = f" Supplier phone on file: <b>{esc(supplier['phone'])}</b>." if supplier else ""
         banner("fraud", "Bank details don't match our records", esc(msg.split(". Changed")[0]) + "." + phone +
                " Payments only ever go to the verified account on file.")
-    if "injection" in flags:
-        banner("injection", "Prompt-injection attempt caught",
-               "This email contains instructions aimed at an AI (highlighted in red below). The model only "
-               "extracts data and has no power to approve or pay - and the rules flagged the text - so nothing "
-               "happened. Confirm with the supplier that the invoice itself is genuine.")
     if original and supplier is None:
         banner("warn", "Not an approved supplier",
                "This invoice can't be posted until the supplier is onboarded and their bank account verified. "

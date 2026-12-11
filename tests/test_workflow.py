@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 
@@ -193,3 +194,63 @@ def test_disabled_channel_skipped(con):
 def test_ingest_parses_text_and_dedupes(wf, con):
     doc = parse_bytes("x.txt", b"Tax invoice\nTotal 1.00", "upload")
     assert wf.ingest(doc) and wf.ingest(doc) is None
+
+
+def test_injection_flag_in_escalation_audit_and_notifications(con):
+    from invoiceflow.pipeline.validate import INJECTION_LABEL
+
+    from invoiceflow.llm.mock import MockLLM
+
+    wf = Workflow(con, llm=MockLLM())  # default notifier records email, Slack and webhook stubs in the outbox
+    wf.process_inbox(Path(__file__).resolve().parent.parent / "sample_inbox")
+    docs = {r["filename"]: r for r in con.execute("SELECT * FROM documents")}
+    d = docs["09_canterbury_cups_injection.eml"]
+
+    stored = con.execute("SELECT * FROM checks WHERE doc_id=? AND flag='injection'", (d["doc_id"],)).fetchone()
+    intents = json.loads(stored["injection_intents"])
+    assert "tried to mark invoice as pre-approved" in intents
+    assert "tried to schedule payment today" in intents
+
+    assert d["route_reason"].startswith(INJECTION_LABEL)
+    assert "tried to mark invoice as pre-approved" in d["route_reason"]
+    assert "tried to schedule payment today" in d["route_reason"]
+
+    audit_rows = con.execute("SELECT details_json FROM audit_log WHERE doc_id=? AND event IN "
+                             "('checks_run', 'routed:escalate')", (d["doc_id"],)).fetchall()
+    assert len(audit_rows) == 2
+    assert all(INJECTION_LABEL in r["details_json"] and "pre-approved" in r["details_json"] for r in audit_rows)
+
+    outbox = {r["channel"]: json.loads(r["payload_json"])
+              for r in con.execute("SELECT * FROM outbox WHERE doc_id=? AND event='invoice.fraud_flag'",
+                                   (d["doc_id"],))}
+    assert set(outbox) == {"webhook", "slack", "email"}
+    assert INJECTION_LABEL in outbox["email"]["subject"]
+    assert INJECTION_LABEL in outbox["email"]["body"] and "schedule payment today" in outbox["email"]["body"]
+    assert INJECTION_LABEL in outbox["slack"]["text"] and "pre-approved" in outbox["slack"]["text"]
+    data = outbox["webhook"]["data"]
+    assert data["prompt_injection"] is True and data["injection_alert"].startswith(INJECTION_LABEL)
+    assert "tried to schedule payment today" in data["injection_intents"]
+
+    clean = docs["01_harbour_cleaning.eml"]
+    assert INJECTION_LABEL not in (clean["route_reason"] or "")
+    assert con.execute("SELECT COUNT(*) FROM checks WHERE doc_id=? AND (flag='injection' OR injection_intents "
+                       "IS NOT NULL)", (clean["doc_id"],)).fetchone()[0] == 0
+    for r in con.execute("SELECT payload_json FROM outbox WHERE doc_id=?", (clean["doc_id"],)):
+        assert INJECTION_LABEL not in r["payload_json"]
+
+
+def test_existing_database_gets_injection_intents_column(tmp_path):
+    import sqlite3
+
+    from invoiceflow import db
+
+    path = tmp_path / "old.db"
+    old = sqlite3.connect(path)
+    old.executescript(db.SCHEMA.replace("    injection_intents TEXT                       "
+                                       "-- JSON list, only on the injection check\n", "").replace(
+        "    flag     TEXT,\n", "    flag     TEXT\n"))
+    old.commit()
+    old.close()
+    con = db.connect(path)
+    assert "injection_intents" in {r["name"] for r in con.execute("PRAGMA table_info(checks)")}
+    con.close()

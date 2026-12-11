@@ -24,7 +24,7 @@ from .pipeline import extract as extract_stage
 from .pipeline.ingest import IngestedDoc, llm_view, parse_bytes
 from .pipeline.post import PostingError, post_invoice
 from .pipeline.route import decide
-from .pipeline.validate import build_context, run_checks
+from .pipeline.validate import build_context, injection_alert, run_checks
 
 ROUTE_STATUS = {"auto_approve": "approved", "needs_review": "needs_review", "escalate": "escalated",
                 "reject": "rejected", "archive": "archived"}
@@ -145,6 +145,10 @@ class Workflow:
         audit.log(self.con, doc_id, "route", "system", f"routed:{decision.route}", reason=decision.reason)
 
         payload = self._payload(doc_id, decision.reason)
+        injected = next((c for c in checks if c.flag == "injection" and c.outcome == "fail"), None)
+        if injected:
+            payload.update(prompt_injection=True, injection_alert=injection_alert(injected.injection_intents),
+                           injection_intents=injected.injection_intents)
         if decision.route == "auto_approve":
             self.con.execute(
                 "INSERT INTO approvals(doc_id, reviewer, decision, reason, decided_at) VALUES (?,?,?,?,?)",
@@ -188,14 +192,17 @@ class Workflow:
         checks = run_checks(ctx)
         self.con.execute("DELETE FROM checks WHERE doc_id=?", (doc_id,))
         self.con.executemany(
-            "INSERT INTO checks(doc_id, rule, label, outcome, message, flag) VALUES (?,?,?,?,?,?)",
-            [(doc_id, c.rule, c.label, c.outcome, c.message, c.flag) for c in checks])
+            "INSERT INTO checks(doc_id, rule, label, outcome, message, flag, injection_intents) VALUES (?,?,?,?,?,?,?)",
+            [(doc_id, c.rule, c.label, c.outcome, c.message, c.flag,
+              dumps(c.injection_intents) if c.injection_intents else None) for c in checks])
         self.con.execute(
             "UPDATE documents SET supplier_id=?, status=CASE WHEN status='extracted' THEN 'validated' ELSE status END"
             " WHERE doc_id=?", (ctx.supplier["supplier_id"] if ctx.supplier else None, doc_id))
         counts = {o: sum(c.outcome == o for c in checks) for o in ("pass", "warn", "fail")}
+        injected = next((c for c in checks if c.flag == "injection" and c.outcome == "fail"), None)
         audit.log(self.con, doc_id, "validate", "system", "checks_run", **counts,
-                  flags=[c.flag for c in checks if c.flag])
+                  flags=[c.flag for c in checks if c.flag],
+                  injection_alert=injection_alert(injected.injection_intents) if injected else None)
         return checks
 
     def _payload(self, doc_id: int, reason: str) -> dict:

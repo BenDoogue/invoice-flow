@@ -16,6 +16,7 @@ from __future__ import annotations
 from decimal import Decimal
 
 from ..models import CheckResult, Classification, InvoiceExtraction, RouteDecision
+from .validate import injection_alert
 
 SHORT = {"doc_type": "document type unclear", "supplier_known": "unknown supplier", "po_match": "PO problem", "line_items": "line totals",
          "gst": "GST maths", "total": "total maths", "duplicate": "duplicate", "po_balance": "over PO budget",
@@ -54,8 +55,11 @@ def decide(classification: Classification | None, extraction: InvoiceExtraction 
         kinds = sorted({c.flag for c in flagged})
         what = " and ".join({"fraud": "bank details changed",
                              "injection": "hidden instructions aimed at the AI (prompt injection)"}[k] for k in kinds)
-        return RouteDecision(route="escalate", reason=f"Possible fraud - {what}. Needs a senior reviewer.",
-                             reasons=[c.message for c in flagged])
+        reason = f"Possible fraud - {what}. Needs a senior reviewer."
+        injected = next((c for c in flagged if c.flag == "injection"), None)
+        if injected:  # lead with the explicit flag so every escalation output carries it
+            reason = f"{injection_alert(injected.injection_intents)} {reason}"
+        return RouteDecision(route="escalate", reason=reason, reasons=[c.message for c in flagged])
 
     dup = next((c for c in checks if c.rule == "duplicate" and c.outcome == "fail"), None)
     if dup:

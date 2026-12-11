@@ -26,6 +26,8 @@ class SlackIntegration(Integration):
         icon = ICONS.get(event, ":page_facing_up:")
         who = payload.get("supplier") or ""
         amount = f" · ${payload['total']}" if payload.get("total") else ""
+        if payload.get("prompt_injection"):
+            icon = ":no_entry:"
         line = f"{icon} *{event.split('.', 1)[1].replace('_', ' ').title()}* - {who} {payload.get('invoice_number', '')}{amount}"
         return {"text": f"{line}\n{payload.get('reason', '')}".strip()}
 

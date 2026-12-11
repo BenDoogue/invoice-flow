@@ -65,6 +65,8 @@ h1, h2, h3 {letter-spacing: -0.01em;}
 .kf-banner .ic {font-size:1.25rem; line-height:1.2;}
 .kf-banner b.t {display:block; margin-bottom:.15rem;}
 .kf-banner span {font-size:.9rem;}
+.kf-banner-alert {border-width:2px !important; border-left:6px solid #B91C1C !important;}
+.kf-banner-alert b.t {font-size:1.1rem; letter-spacing:.04em;}
 .kf-checks {display:grid; grid-template-columns: 1fr 1fr; gap:.45rem .9rem;}
 .kf-check {display:flex; gap:.6rem; align-items:flex-start; padding:.5rem .6rem; border-radius:10px;
            background:#FAFBFC; border:1px solid #EEF1F4;}
@@ -183,8 +185,9 @@ def flow(steps: list[tuple[str, str, str, str, str]]) -> None:
 
 def banner(kind: str, title: str, body: str) -> None:
     fg, bg = TONES[{"fraud": "red", "injection": "red", "warn": "amber", "ok": "green", "info": "teal"}[kind]]
-    icon = {"fraud": "⚠", "injection": "🛡", "warn": "!", "ok": "✓", "info": "ℹ"}[kind]
-    st.html(f'<div class="kf-banner" style="background:{bg};border-color:{fg}33;color:{fg}">'
+    icon = {"fraud": "⚠", "injection": "⛔", "warn": "!", "ok": "✓", "info": "ℹ"}[kind]
+    extra = ' kf-banner-alert" role="alert' if kind == "injection" else ""
+    st.html(f'<div class="kf-banner{extra}" style="background:{bg};border-color:{fg}33;color:{fg}">'
             f'<div class="ic">{icon}</div><div><b class="t">{esc(title)}</b><span style="color:#374151">{body}</span></div></div>')
 
 
@@ -240,7 +243,8 @@ def describe_event(ev) -> tuple[str, str]:
     if name == "extracted":
         return title, f"{d.get('supplier')} · {d.get('invoice_number')} · ${float(d.get('total', 0)):,.2f}"
     if name == "checks_run":
-        return title, f"{d.get('pass', 0)} passed · {d.get('warn', 0)} warnings · {d.get('fail', 0)} failed"
+        summary = f"{d.get('pass', 0)} passed · {d.get('warn', 0)} warnings · {d.get('fail', 0)} failed"
+        return title, f"{summary} · {d['injection_alert']}" if d.get("injection_alert") else summary
     if name == "received":
         return title, f"{d.get('filename')} · {d.get('chars')} characters"
     if name == "posted_to_ledger":

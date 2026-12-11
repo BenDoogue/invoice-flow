@@ -108,6 +108,7 @@ class CheckResult(BaseModel):
     outcome: CheckOutcome
     message: str
     flag: Flag | None = None
+    injection_intents: list[str] = Field(default_factory=list)  # what an injection tried to do
 
 
 class RouteDecision(BaseModel):

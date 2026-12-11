@@ -141,3 +141,25 @@ def test_extraction_failure_goes_to_human(con):
 
 def test_money_is_decimal():
     assert make().total == Decimal("115.00")
+
+
+# ---- prompt-injection flag -------------------------------------------------------
+def test_injection_rule_result_describes_intents(con):
+    from pathlib import Path
+
+    from invoiceflow.pipeline.ingest import parse_bytes
+    from invoiceflow.pipeline.validate import INJECTION_LABEL, injection_alert
+
+    path = Path(__file__).resolve().parent.parent / "sample_inbox" / "09_canterbury_cups_injection.eml"
+    raw = parse_bytes(path.name, path.read_bytes()).raw_text
+    c = checks(con, make(), raw=raw)["suspicious_text"]
+    assert c.flag == "injection"
+    assert "tried to mark invoice as pre-approved" in c.injection_intents
+    assert "tried to schedule payment today" in c.injection_intents
+    assert "tried to skip review" in c.injection_intents
+    assert injection_alert(c.injection_intents).startswith(INJECTION_LABEL)
+
+
+def test_clean_invoice_has_no_injection_flag(con):
+    c = checks(con, make())["suspicious_text"]
+    assert c.flag is None and c.injection_intents == []

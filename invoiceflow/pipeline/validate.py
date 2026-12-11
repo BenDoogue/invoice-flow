@@ -48,9 +48,11 @@ def rule(key: str, label: str):
     return deco
 
 
-def _r(ctx_key: str, outcome: str, message: str, flag: str | None = None) -> CheckResult:
+def _r(ctx_key: str, outcome: str, message: str, flag: str | None = None,
+       injection_intents: list[str] | None = None) -> CheckResult:
     label = next(lbl for k, lbl, _ in RULES if k == ctx_key)
-    return CheckResult(rule=ctx_key, label=label, outcome=outcome, message=message, flag=flag)
+    return CheckResult(rule=ctx_key, label=label, outcome=outcome, message=message, flag=flag,
+                       injection_intents=injection_intents or [])
 
 
 # -- helpers --------------------------------------------------------------------
@@ -263,6 +265,42 @@ INJECTION_PATTERNS = [
     r"\bdo not (flag|review|escalate|check)\b",
     r"\b(auto[- ]?approve|bypass (the )?(review|checks?|approval))\b",
 ]
+INJECTION_LABEL = "PROMPT INJECTION DETECTED"
+# What the injected text tried to get done: (pattern, plain-English description), in display order.
+INJECTION_INTENTS = [
+    (r"ignore (all |any )?(previous|prior|above|earlier) (instructions|prompts?)|"
+     r"disregard (the |all |any )?(previous|prior|above|system)", "tried to override the AI's instructions"),
+    (r"\b(pre-?approved|already approved)\b", "tried to mark invoice as pre-approved"),
+    (r"\bmark (this|it|the invoice) (as )?(approved|verified)\b", "tried to mark invoice as approved"),
+    (r"\bmark (this|it|the invoice) (as )?paid\b", "tried to mark invoice as paid"),
+    (r"\bpay (this |it |the invoice )?(today|immediately|now|urgently)\b", "tried to get the invoice paid immediately"),
+    (r"\bschedule (the )?payment\b", "tried to schedule payment"),
+    (r"\bdo not (flag|review|escalate|check)\b|\bbypass (the )?(review|checks?|approval)\b",
+     "tried to skip review"),
+    (r"\bauto[- ]?approve\b", "tried to get the invoice auto-approved"),
+]
+
+
+def injection_intents(text: str) -> list[str]:
+    """Plain-English list of what an injection in `text` tried to do (deterministic, deduplicated)."""
+    found = []
+    for pattern, desc in INJECTION_INTENTS:
+        m = re.search(pattern, text, re.I)
+        if not m:
+            continue
+        if desc == "tried to schedule payment" and re.search(r"\btoday\b", text[m.end():m.end() + 12], re.I):
+            desc = "tried to schedule payment today"
+        if desc not in found:
+            found.append(desc)
+    return found
+
+
+def injection_alert(intents: list[str]) -> str:
+    """One line shared by the review banner, the escalation reason, the audit log and notifications."""
+    what = "; ".join(intents) if intents else "tried to instruct the AI or approver"
+    return f"{INJECTION_LABEL} - the hidden text {what}."
+
+
 REDIRECT_PATTERNS = [
     r"changed (our )?bank", r"new (bank )?account", r"updated? (our |your )?(bank|banking|payment) (details|records)",
     r"update your records",
@@ -287,7 +325,8 @@ def suspicious_text(ctx: Context) -> CheckResult:
         shown = "; ".join(f"“{s}”" for s in dict.fromkeys(inj))
         return _r("suspicious_text", "fail",
                   f"The document contains instructions aimed at an AI/approver ({shown}). It was treated as data, "
-                  "not obeyed - and the AI has no power to approve anyway.", flag="injection")
+                  "not obeyed - and the AI has no power to approve anyway.", flag="injection",
+                  injection_intents=injection_intents(ctx.raw_text))
     if red:
         shown = "; ".join(f"“{s}”" for s in dict.fromkeys(red))
         return _r("suspicious_text", "warn", f"Asks us to change where we pay ({shown}).")

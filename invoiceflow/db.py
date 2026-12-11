@@ -75,7 +75,8 @@ CREATE TABLE IF NOT EXISTS checks (
     label    TEXT NOT NULL,
     outcome  TEXT NOT NULL,
     message  TEXT NOT NULL,
-    flag     TEXT
+    flag     TEXT,
+    injection_intents TEXT                       -- JSON list, only on the injection check
 );
 CREATE TABLE IF NOT EXISTS approvals (
     approval_id      INTEGER PRIMARY KEY,
@@ -170,6 +171,9 @@ def connect(path: str | Path) -> sqlite3.Connection:
     con.execute("PRAGMA foreign_keys = ON")
     con.execute("PRAGMA journal_mode = WAL")
     con.executescript(SCHEMA)
+    cols = {r["name"] for r in con.execute("PRAGMA table_info(checks)")}
+    if "injection_intents" not in cols:  # databases created before this column existed
+        con.execute("ALTER TABLE checks ADD COLUMN injection_intents TEXT")
     return con
 
 

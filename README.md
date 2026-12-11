@@ -118,6 +118,10 @@ Each exercises one path and is labelled in `evals/labels.json`: clean low-value 
   1. the prompt marks the document as untrusted data;
   2. output must validate against `InvoiceExtraction`; unknown keys such as `approved: true` are dropped;
   3. rules re-check every number against the database and scan the **raw text** (not the model's summary) for injected instructions;
+     when they find some, a red **PROMPT INJECTION DETECTED** banner sits at the top of the review page, above every
+     action, and says what the hidden text tried to do (e.g. *tried to mark invoice as pre-approved; tried to schedule
+     payment today*). The same alert leads the escalation reason and is written to the audit log and the email, Slack
+     and webhook notifications;
   4. routing is a fixed table where fraud/injection flags always escalate;
   5. payments always go to the supplier's **master** bank account, never the one on the invoice, and a person releases every payment run;
   6. escalated items need the finance manager (segregation of duties) plus a "phoned the supplier" confirmation.

@@ -19,8 +19,9 @@ class EmailIntegration(Integration):
 
     def render(self, event: str, payload: dict) -> dict:
         if event == "invoice.fraud_flag":
+            tag = "[PROMPT INJECTION DETECTED]" if payload.get("prompt_injection") else "[Fraud check]"
             return {"to": "finance-manager@kowhaisupply.co.nz",
-                    "subject": f"[Fraud check] {payload.get('supplier')} {payload.get('invoice_number')}",
+                    "subject": f"{tag} {payload.get('supplier')} {payload.get('invoice_number')}",
                     "body": (f"Invoice {payload.get('invoice_number')} from {payload.get('supplier')} was escalated: "
                              f"{payload.get('reason')}\nDo not pay until the supplier is verified by phone.")}
         to = payload.get("supplier_email") or "unknown supplier"
